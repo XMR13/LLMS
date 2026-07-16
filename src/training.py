@@ -13,8 +13,8 @@ torch.manual_seed(123)
 Tahapan dalam melakukan training
 1. Evaluate the text ✅
 2. Split the training and validation sets ✅
-3. Create the training loop
-4. Text Generation strategies
+3. Create the training loop ✅
+4. Text Generation strategies✅
 """
 #CONFIG AND CONSTANST
 dataset_path = Path(r"dataset\the_verdict.txt")
