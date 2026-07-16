@@ -3,10 +3,10 @@ import torch
 import tensorflow as tf
 import json
 
-from new_GPT_Arch import GPT2_124M_Config, GPT_Model, generate_text
-from helper import token_ids_to_text, text_to_token_ids, download_gpt_function, load_weights_into_gpt
-from gpt_download import load_gpt2_params_from_tf_ckpt
-from gpt_download import download_and_load_gpt2
+from program  import GPT2_124M_Config, GPT_Model, generate_text
+from program import token_ids_to_text, text_to_token_ids, download_gpt_function, load_weights_into_gpt
+from program.gpt_download import load_gpt2_params_from_tf_ckpt
+from program.gpt_download import download_and_load_gpt2
 
 #forces tensorflow out of the GPU
 tf.config.set_visible_devices([], "GPU")
