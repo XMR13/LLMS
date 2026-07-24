@@ -185,7 +185,6 @@ def generate_and_print_sample(model, tokenizer, device, start_context):
     decoded_text = token_ids_to_text(output_tokens, tokenizer=tokenizer)
     print(f"text yang dirpint adalah: ")
     print(decoded_text.replace("\n", " "))
-    model.train()
 
 def main():
     #testing the dataloader

@@ -57,28 +57,46 @@ class GPT_Model(nn.Module):
         self.tok_emb = nn.Embedding(cfg["vocab_size"], cfg["emb_dim"])
         self.pos_emb = nn.Embedding(cfg["context_length"], cfg["emb_dim"])
         self.drop_emb = nn.Dropout(cfg["drop_rate"])
-        self.trf_blocks = nn.Sequential(
-            *[Transformerblock(cfg)
+        self.trf_blocks = nn.ModuleList(
+            [Transformerblock(cfg)
             for _ in range(cfg["num_layers"])]
         )
+        self.current_pos = 0
 
+        #Layer Normalization
         self.final_norm = LayerNorm(cfg["emb_dim"])
-
         #output untuk decode
         self.out = nn.Linear(
             cfg["emb_dim"], cfg["vocab_size"], bias=cfg["qkv_bias"]
         )
 
-    def forward(self, in_idx):
+    def forward(self, in_idx, use_cache=False):
         batch_size, seq_len = in_idx.shape
         tok_embeds = self.tok_emb(in_idx)
-        pos_embeds = self.pos_emb(
-            torch.arange(seq_len, device=in_idx.device)
-        )
+        # pos_embeds = self.pos_emb(
+        #     torch.arange(seq_len, device=in_idx.device)
+        # )
 
+        """
+        # Optional KV cache implementaiton when forwarding from the GPT
+        We will track the position embedding to check how many tokens already have been cached
+        """
+        if use_cache:
+            pos_ids = torch.arange(self.current_pos, self.current_pos + seq_len, device=in_idx.device, dtype=torch.long)
+            self.current_pos += seq_len
+
+        else:
+            pos_ids = torch.arange(
+                0, seq_len, device=in_idx.device, dtype=torch.long
+            )
+
+        pos_embeds = self.pos_emb(pos_ids).unsqueeze(0)
         x = tok_embeds + pos_embeds
         x = self.drop_emb(x)
-        x = self.trf_blocks(x)
+
+        #for all transfoermer blocks use cache
+        for blk in self.trf_blocks:
+            x = blk(x, use_cache=use_cache)
 
         #nornalization before the output layer
         x = self.final_norm(x)
@@ -86,6 +104,12 @@ class GPT_Model(nn.Module):
         #the output shape of tensor is (batch, embedding_dim, vocab_size)
         logits = self.out(x)
         return logits
+
+    #model wide reset kv cache
+    def reset_kv_cache(self):
+        for blk in self.trf_blocks:
+            blk.attention.reset_cache()
+        self.current_pos=0
     
 class Transformerblock(nn.Module):
     def __init__(self, cfg):
@@ -108,13 +132,13 @@ class Transformerblock(nn.Module):
         self.dropout = nn.Dropout(cfg["drop_rate"])
 
 
-    def forward(self, x):
+    def forward(self, x, use_cache=False):
         """proses step by step dari transformer ini sesuai dengan teori"""
         #pertama inisiasikan terlebih dahulu shortcut connectionya
         #dengan cara menetapkan x di awal sebagai shoritcut
         shortcut = x
         x = self.normalize1(x)
-        x = self.attention(x)
+        x = self.attention(x, use_cache=use_cache)
         x = self.dropout(x)
         x = x + shortcut
 
@@ -239,6 +263,8 @@ def generate_text_simple(model, idx,
         #take the last token of the models and find highest probability distirbution
         logits= logits[:, -1, :]
         probability = torch.softmax(logits, dim=-1)
+
+        #this is the token output for inference (when generating a text)
         idx_next = torch.argmax(probability, dim=-1, keepdim=True)
 
         #append the token back into the idx
@@ -246,28 +272,46 @@ def generate_text_simple(model, idx,
     return idx
 
 def generate_text(model, idx, max_new_tokens, context_size,
-                  temperature, top_k=None, eos_id=None):
+                  temperature, top_k=None, eos_id=None, use_cache=False):
     """
     Fungsi generate text dengan mengintegrasikan fungsi
     temperatur scaling dan top-k sampling
     """
-    #loop for tokens
+    model.eval()
+
+    if use_cache:
+        # Start every generation request with an empty cache. The complete
+        # prompt is processed once; subsequent steps process one new token.
+        model.reset_kv_cache()
+        model_input = idx[:, -context_size:]
+
     for _ in range(max_new_tokens):
-        idx_cond = idx[:, -context_size:]
-        model.eval()
+        if use_cache:
+            # A basic absolute-position cache cannot grow beyond the model's
+            # context window. Rebuild it from the latest window when full.
+            if model.current_pos + model_input.shape[1] > context_size:
+                model.reset_kv_cache()
+                model_input = idx[:, -context_size:]
+        else:
+            # Without a cache, process the complete visible context each step.
+            model_input = idx[:, -context_size:]
+        
         with torch.no_grad():
-            logits = model(idx_cond)
+            logits = model(model_input, use_cache=use_cache)
 
         #take the last tokens of the models and apply them method generation
+        # shape (batch, vocab_size)
         logits = logits[:, -1, :]
+
+        #if there is no top_k --> just use basic greedy decoding
         if top_k is not None:
             top_logits, _ = torch.topk(logits, top_k)
-            min_val = top_logits[:, -1]
+            min_val = top_logits[:, -1, None]
             
             #kemudian ambil hanya token top-k yang lebih besar dari minv_val
             logits = torch.where(
                 condition=logits < min_val,
-                input=torch.tensor(float('-inf')),
+                input=torch.full_like(logits, -torch.inf),
                 other=logits
             )
         
@@ -278,12 +322,17 @@ def generate_text(model, idx, max_new_tokens, context_size,
             idx_next = torch.multinomial(probas, num_samples=1)
         else:
             idx_next = torch.argmax(logits, dim=-1, keepdim=True)
-        
-        #if the next indeks(tokens) is the same as eos id then done
-        if idx_next == eos_id:
-            break
 
         idx = torch.cat((idx, idx_next), dim=1)
+
+        # With KV cache, only the newly generated token is processed next.
+        if use_cache:
+            model_input = idx_next
+
+        # Stop after appending EOS so the returned sequence includes it.
+        if eos_id is not None and torch.all(idx_next == eos_id):
+            break
+
     return idx
         
 
@@ -301,6 +350,7 @@ def main():
     batch = torch.tensor(token1).unsqueeze(0)
 
     #testing_gpt_model
+
     model = GPT_Model(GPT2_124M_Config)
     output_batch = model(batch)
     
@@ -309,11 +359,15 @@ def main():
 
     #generating text
     model.eval()
-    token_generate = generate_text_simple(
+    token_generate = generate_text(
         model,
         batch,
         max_new_tokens=10,
-        context_size=GPT2_124M_Config["context_length"]
+        context_size=GPT2_124M_Config["context_length"],
+        temperature=1,
+        top_k=5, 
+        eos_id=None, 
+        use_cache=True
     )
 
     print(f"\n print output: {token_generate}")

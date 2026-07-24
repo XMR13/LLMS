@@ -48,7 +48,15 @@ class Multihead_Attention_V2(nn.Module):
             torch.triu(torch.ones(context_length, context_length), diagonal=1)
         )
 
-    def forward(self, x):
+        """
+        # Add optional KV cache register buffer
+        for using KV cache in inference
+        """
+        self.register_buffer("cache_v", None, persistent=False)
+        self.register_buffer("cache_k", None, persistent=False)
+        self.ptr_current_pos = 0
+
+    def forward(self, x, use_cache=False):
 
         #1. siapkan query, keys, dan valuesnya
         batch, num_tokens, d_in = x.shape
@@ -64,18 +72,45 @@ class Multihead_Attention_V2(nn.Module):
         keys = keys.view(batch, num_tokens, self.num_heads, self.head_dim)
         values = values.view(batch, num_tokens, self.num_heads, self.head_dim)
 
+        #check if using kv_cache
+        if use_cache:
+            #tapi cache nya engga ada
+            if self.cache_v is None:
+                self.cache_k, self.cache_v = keys, values
+            else:
+                self.cache_k = torch.cat([self.cache_k, keys ], dim=1)
+                self.cache_v = torch.cat([self.cache_v, values], dim=1)
+
+            #changed the current keys and values into the cache value
+            keys, values = self.cache_k, self.cache_v
+
+        else:
+            #if there is no caching then we need to use all of the tokens
+            keys, values = keys, values
+
 
         #ubah lagi sehingga perkaliannya dapat dilakukan untuk per attention heads
-        query = query.transpose(1,2)
+        query = query.transpose(1,2) #memiliki bentuk (batch, num_heads, tokens, head_dim)
         keys =  keys.transpose(1,2)
         values = values.transpose(1,2)
 
         #3. Calculate the attention score
-        att_score = query @ keys.transpose(2,3) #jadi perkalian (tokens, head_dim) x (tokens, num_heads)
+        att_score = query @ keys.transpose(2,3) #jadi perkalian (tokens, head_dim) x (head_dim, tokens)
 
+        #add the mask for KV and for mask
+        num_tokens_Q = query.shape[-2]
+        num_tokens_k = keys.shape[-2]
 
         #4. Mask the attention score to become causel attention
-        mask_bool = self.mask.bool()[:num_tokens, :num_tokens]
+        #if use kv_cache"
+        if use_cache:
+            mask_bool = self.mask.bool()[
+                self.ptr_current_pos:self.ptr_current_pos + num_tokens_Q, :num_tokens_k
+            ]
+            self.ptr_current_pos += num_tokens_Q
+        else:
+            mask_bool = self.mask.bool()[:num_tokens, :num_tokens]
+
         att_score.masked_fill_(mask_bool, -torch.inf)
 
         #5. Calculate the attention weights
@@ -100,6 +135,12 @@ class Multihead_Attention_V2(nn.Module):
         context_vector = self.out_proj(context_vector)
 
         return context_vector
+
+    def reset_cache(self):
+        #fungsi yang digunakan untuk melakuakn reset terhadap kv cache nya
+        self.cache_v = None
+        self.cache_k = None
+        self.ptr_current_pos = 0
 
 def main():
     #contoh self attention with no weights
