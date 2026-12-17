@@ -7,8 +7,9 @@ This repository contains small experiments building GPT-style components in PyTo
 - `Attention.py`: Scaled masked multi-head self-attention implementations.
 - `sampling_data.py`: Dataset + DataLoader using `tiktoken` and sliding window.
 - `tokenisasi.py`: Tokenization experiments with `tiktoken`.
-- `shakespare.txt`: Sample corpus.
+- `data/`: Example dataset consisting of just basic .txt file.
 - `checking.ipynb`: Notebook used for quick checks.
+- `training.py` : Script training sederhana hanya dengan menggunakan data dari `data/`
 
 ## Quickstart
 
@@ -25,9 +26,9 @@ pip install -r requirements.txt
 
 3) Run the scripts:
 ```
-python GPT_architecture.py
-python sampling_data.py
-python tokenisasi.py
+python .\program\new_GPT_Arch.py
+python .\program\sampling_data.py
+python .\program\tokenisasi.py
 ```
 
 Notes:
@@ -35,7 +36,7 @@ Notes:
 - `tiktoken` uses the `gpt2` encoding locally (no API needed).
 
 ## Suggested Next Steps
-- Add a training loop and loss (e.g., cross-entropy) wired to `GPT_Dummy_model`.
+- Add a training loop and loss (e.g., cross-entropy) wired to `GPT_Dummy_model`. (DONE)
 - Split modules under a package (e.g., `src/llms/`) for cleaner imports.
 - Add simple tests for attention shapes and text generation.
 - Parameterize configs and IO via a `config.yaml`.
